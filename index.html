@@ -482,9 +482,17 @@
   }
 
   let cfg = loadConfig();
+  let savedConfig = JSON.parse(JSON.stringify(cfg));
 
   function saveConfig(){
+    // Merge only fields changed by this page. Other OBS sources own other fields.
+    const latest = loadConfig();
+    for(const key of Object.keys(cfg)){
+      if(JSON.stringify(cfg[key]) !== JSON.stringify(savedConfig[key])) latest[key] = cfg[key];
+    }
+    cfg = latest;
     localStorage.setItem(STORE_KEY, JSON.stringify(cfg));
+    savedConfig = JSON.parse(JSON.stringify(cfg));
   }
 
   // ---------- DOM refs ----------
@@ -1046,26 +1054,38 @@
   }
 
   function addDonation(amount){
-    if(cfg.progress >= cfg.goal) return; // already awaiting / running a spin
+    amount = Number(amount);
+    if(!Number.isFinite(amount) || amount <= 0) return;
+    if(cfg.pendingSpinId){
+      cfg.donationsDuringSpin = (Number(cfg.donationsDuringSpin) || 0) + amount;
+    }
     cfg.progress += amount;
     if(cfg.progress >= cfg.goal && !cfg.goalCrossedAt){
       cfg.goalCrossedAt = Date.now(); // lets self-heal notice if the 400ms trigger below never lands
     }
     saveConfig();
     updateProgressUI();
-    if(cfg.progress >= cfg.goal){
-      setTimeout(triggerSpin, 400);
-    }
+    scheduleSpin();
   }
 
   let spinSafetyTimer = null;
+  let spinStartTimer = null;
+  function scheduleSpin(){
+    if(!hasProgressUI || cfg.pendingSpinId || spinStartTimer !== null || cfg.progress < cfg.goal) return;
+    spinStartTimer = setTimeout(() => {
+      spinStartTimer = null;
+      if(!cfg.pendingSpinId && cfg.progress >= cfg.goal) triggerSpin();
+    }, 400);
+  }
 
   // called by the collection widget once the goal is reached: hands off to whichever
   // roulette widget (same page in "full" mode, or a separate OBS source) is listening
   function triggerSpin(){
+    if(cfg.pendingSpinId) return;
     if(hasProgressUI) progressWrap.classList.add("hidden");
     const id = Date.now() + "_" + Math.random().toString(36).slice(2);
     cfg.pendingSpinId = id;
+    cfg.donationsDuringSpin = 0;
     cfg.goalCrossedAt = null;
     saveConfig();
     writeKey(SPIN_TRIGGER_KEY, id);
@@ -1079,7 +1099,8 @@
   function resumeAfterSpin(id){
     if(cfg.pendingSpinId !== id) return;
     cfg.pendingSpinId = null;
-    cfg.progress = cfg.carryOver ? Math.max(0, cfg.progress - cfg.goal) : 0;
+    cfg.progress = cfg.carryOver ? Math.max(0, cfg.progress - cfg.goal) : (Number(cfg.donationsDuringSpin) || 0);
+    cfg.donationsDuringSpin = 0;
     if(cfg.goalIncrement){
       cfg.goal = Math.max(1, cfg.goal + Number(cfg.goalIncrement));
     }
@@ -1088,6 +1109,7 @@
       progressWrap.classList.remove("hidden");
       updateProgressUI();
     }
+    scheduleSpin();
   }
 
   if(hasProgressUI){
