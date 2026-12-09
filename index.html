@@ -729,6 +729,7 @@
   }
 
   function logHistoryEntry(winner){
+    cfg.lastOutcomeText = winner.text;
     cfg.history = cfg.history || [];
     cfg.history.unshift({
       id: Date.now() + "_" + Math.random().toString(36).slice(2),
@@ -1126,8 +1127,21 @@
     return pool[pool.length-1].cat;
   }
 
-  function pickOutcome(){
-    const pool = categoryWeightPool();
+  function pickOutcome(excludedText = ""){
+    let pool = categoryWeightPool();
+    if(excludedText){
+      const previous = excludedText.trim().toLocaleLowerCase("ru");
+      const filtered = pool.map(entry => {
+        const tasks = parseTasks(entry.cat.tasksText);
+        const remaining = tasks.filter(text => text.trim().toLocaleLowerCase("ru") !== previous);
+        return {
+          cat: Object.assign({}, entry.cat, {tasksText: remaining.join(",")}),
+          // Keep the relative probabilities of every remaining task unchanged.
+          weight: entry.weight * remaining.length / tasks.length
+        };
+      }).filter(entry => entry.weight > 0);
+      if(filtered.length) pool = filtered;
+    }
     if(!pool.length) return null;
     const cat = pickWeightedCategory(pool);
     const tasks = parseTasks(cat.tasksText);
@@ -1144,7 +1158,9 @@
   // triggerId is the id written by the collection widget via SPIN_TRIGGER_KEY, or null
   // for a local test spin (testSpinBtn) that doesn't need to report back to anyone.
   function runSpin(triggerId){
-    const winner = pickOutcome();
+    const latest = loadConfig();
+    const previous = latest.lastOutcomeText || (latest.history && latest.history[0] && latest.history[0].text) || "";
+    const winner = pickOutcome(previous);
     if(!winner) { finishRouletteVisual(triggerId); return; }
 
     // build long strip of random outcomes sampled the same way as the real draw
